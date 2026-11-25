@@ -86,7 +86,7 @@ ecbuild_add_test(TARGET  icemodel_setup_testdata
 # icemodel_forecast_test(NAME n NP np LENGTH PTxH [RHEOLOGY r] [TRANSPORT t] [THERMO b]
 #                        [RIDGING b] [MEVP_N n] [WRITE_INITIAL b] [DEPENDS ...])
 function(icemodel_forecast_test)
-  cmake_parse_arguments(T "" "NAME;NP;LENGTH;RHEOLOGY;TRANSPORT;THERMO;RIDGING;MEVP_N;WRITE_INITIAL"
+  cmake_parse_arguments(T "" "NAME;NP;LENGTH;RHEOLOGY;TRANSPORT;THERMO;RIDGING;MEVP_N;ALPHA;WRITE_INITIAL"
                         "DEPENDS" ${ARGN})
   set(NAME ${T_NAME})
   set(NP ${T_NP})
@@ -110,6 +110,10 @@ function(icemodel_forecast_test)
   set(MEVP_N 120)
   if(T_MEVP_N)
     set(MEVP_N ${T_MEVP_N})
+  endif()
+  set(ALPHA 300)
+  if(T_ALPHA)
+    set(ALPHA ${T_ALPHA})
   endif()
   set(WRITE_INITIAL false)
   if(DEFINED T_WRITE_INITIAL)
@@ -142,6 +146,31 @@ function(icemodel_forecast_test)
                    TEST_DEPENDS icemodel_setup_testdata ${NAME}_clean ${T_DEPENDS})
 endfunction()
 
+# icemodel_rotation_test(NAME n NP np): solid-body rotation across the fold
+function(icemodel_rotation_test NAME NP)
+  if(NP EQUAL 1)
+    set(LAYOUT "1, 1")
+  elseif(NP EQUAL 12)
+    set(LAYOUT "4, 3")
+  elseif(NP EQUAL 6)
+    set(LAYOUT "3, 2")
+  endif()
+  set(DATA ${TEST_DATA})
+  set(OUT ${TEST_OUT})
+  configure_file(${CMAKE_CURRENT_SOURCE_DIR}/testinput/rotation.yaml.in
+                 ${CMAKE_CURRENT_BINARY_DIR}/testinput/${NAME}.yaml @ONLY)
+  ecbuild_add_test(TARGET  ${NAME}
+                   MPI     ${NP}
+                   OMP     1
+                   COMMAND $<TARGET_FILE:icemodel_rotation.x>
+                   ARGS    ${CMAKE_CURRENT_BINARY_DIR}/testinput/${NAME}.yaml
+                   TEST_DEPENDS icemodel_setup_testdata)
+endfunction()
+
+ecbuild_add_executable(TARGET  icemodel_rotation.x
+                       SOURCES mains/icemodel_rotation.cc
+                       LIBS    icemodel_ijedi)
+
 # M0: restart round trip (read, write back), 1 and 6 tasks: bit-identical to the input
 foreach(np 1 6)
   icemodel_forecast_test(NAME icemodel_m0_roundtrip_np${np} NP ${np} LENGTH PT0S
@@ -166,3 +195,90 @@ ecbuild_add_test(TARGET  icemodel_m1_grid_decomposition
                  ARGS    ${TEST_OUT}/icemodel_m1_grid_np1.2021-01-01-32400.nc
                          ${TEST_OUT}/icemodel_m1_grid_np6.2021-01-01-32400.nc
                  TEST_DEPENDS icemodel_m1_grid_np1 icemodel_m1_grid_np6)
+
+# M3: free drift, upwind transport, ridging
+# conservation: dynamics and transport only (no thermodynamics, no ridging, which sends part of
+# the ridged snow to the ocean), 9 h: global area, ice and snow volume, salt and enthalpy
+# conserved to round-off, no negative area or volume
+icemodel_forecast_test(NAME icemodel_m3_conservation NP 6 LENGTH PT9H THERMO false RIDGING false)
+ecbuild_add_test(TARGET  icemodel_m3_conservation_check
+                 TYPE    SCRIPT
+                 COMMAND ${TOOLS}/budget_change.py
+                 ARGS    ${TEST_OUT}/icemodel_m3_conservation.budget.json
+                 TEST_DEPENDS icemodel_m3_conservation)
+ecbuild_add_test(TARGET  icemodel_m3_conservation_values
+                 TYPE    SCRIPT
+                 COMMAND ${TOOLS}/check_json.py
+                 ARGS    ${TEST_OUT}/icemodel_m3_conservation.budget.json
+                         |change.area|<=1e-13 |change.ice_volume|<=1e-13
+                         |change.snow_volume|<=1e-13 |change.salt|<=1e-13
+                         |change.enthalpy|<=1e-13 final.min_aicen>=0 final.min_vicen>=0
+                         final.min_vsnon>=0 final.max_speed>=0.01
+                 TEST_DEPENDS icemodel_m3_conservation_check)
+
+# full model (thermodynamics, free drift, transport, ridging), 9 h, on 1, 2, 6 and 12 tasks:
+# bit-identical restarts
+foreach(np 1 2 6 12)
+  icemodel_forecast_test(NAME icemodel_m3_full_np${np} NP ${np} LENGTH PT9H)
+endforeach()
+foreach(np 2 6 12)
+  ecbuild_add_test(TARGET  icemodel_m3_decomposition_np${np}
+                   TYPE    SCRIPT
+                   COMMAND ${TOOLS}/compare_restarts.py
+                   ARGS    ${TEST_OUT}/icemodel_m3_full_np1.2021-01-01-32400.nc
+                           ${TEST_OUT}/icemodel_m3_full_np${np}.2021-01-01-32400.nc
+                   TEST_DEPENDS icemodel_m3_full_np1 icemodel_m3_full_np${np})
+endforeach()
+
+# solid-body rotation across the fold, 1 and 12 tasks
+foreach(np 1 12)
+  icemodel_rotation_test(icemodel_m3_rotation_np${np} ${np})
+endforeach()
+ecbuild_add_test(TARGET  icemodel_m3_rotation_check
+                 TYPE    SCRIPT
+                 COMMAND ${TOOLS}/check_json.py
+                 ARGS    ${TEST_OUT}/icemodel_m3_rotation_np12.json
+                         |area_rel_change|<=1e-13 |ice_volume_rel_change|<=1e-13
+                         |snow_volume_rel_change|<=1e-13 |salt_rel_change|<=1e-13
+                         min_aicen>=0 max_salinity_deviation<=1e-12 seam_ratio<=2
+                 TEST_DEPENDS icemodel_m3_rotation_np12)
+ecbuild_add_test(TARGET  icemodel_m3_rotation_decomposition
+                 TYPE    SCRIPT
+                 COMMAND ${TOOLS}/compare_restarts.py
+                 ARGS    ${TEST_OUT}/icemodel_m3_rotation_np1.nc ${TEST_OUT}/icemodel_m3_rotation_np12.nc
+                         --vars aicen,vicen
+                 TEST_DEPENDS icemodel_m3_rotation_np1 icemodel_m3_rotation_np12)
+
+# M4: mEVP
+# convergence: N = 250 and 2N = 500 iterations, 1 h: velocities within 1e-4 m/s. The iteration
+# error decays like (1 - 1/alpha)^N, so the test uses alpha = beta = 30, stable on the 5-degree
+# test grid; with alpha = 300 it takes N of a few thousand (docs/validation.md)
+icemodel_forecast_test(NAME icemodel_m4_mevp_n250 NP 6 LENGTH PT1H RHEOLOGY mevp MEVP_N 250
+                       ALPHA 30)
+icemodel_forecast_test(NAME icemodel_m4_mevp_n500 NP 6 LENGTH PT1H RHEOLOGY mevp MEVP_N 500
+                       ALPHA 30)
+ecbuild_add_test(TARGET  icemodel_m4_mevp_convergence
+                 TYPE    SCRIPT
+                 COMMAND ${TOOLS}/compare_restarts.py
+                 ARGS    ${TEST_OUT}/icemodel_m4_mevp_n250.2021-01-01-03600.nc
+                         ${TEST_OUT}/icemodel_m4_mevp_n500.2021-01-01-03600.nc
+                         --vars uvel,vvel --atol 1e-4
+                         --json ${TEST_OUT}/icemodel_m4_mevp_convergence.json
+                 TEST_DEPENDS icemodel_m4_mevp_n250 icemodel_m4_mevp_n500)
+# full model with mEVP, 9 h, 1 and 12 tasks: bit-identical, bounded velocities, no negative ice
+foreach(np 1 12)
+  icemodel_forecast_test(NAME icemodel_m4_full_np${np} NP ${np} LENGTH PT9H RHEOLOGY mevp)
+endforeach()
+ecbuild_add_test(TARGET  icemodel_m4_decomposition
+                 TYPE    SCRIPT
+                 COMMAND ${TOOLS}/compare_restarts.py
+                 ARGS    ${TEST_OUT}/icemodel_m4_full_np1.2021-01-01-32400.nc
+                         ${TEST_OUT}/icemodel_m4_full_np12.2021-01-01-32400.nc
+                 TEST_DEPENDS icemodel_m4_full_np1 icemodel_m4_full_np12)
+ecbuild_add_test(TARGET  icemodel_m4_bounds
+                 TYPE    SCRIPT
+                 COMMAND ${TOOLS}/check_json.py
+                 ARGS    ${TEST_OUT}/icemodel_m4_full_np12.budget.json final.max_speed<=0.5
+                         final.min_aicen>=0 final.min_vicen>=0 final.min_vsnon>=0
+                         final.max_aice<=1.000001
+                 TEST_DEPENDS icemodel_m4_full_np12)

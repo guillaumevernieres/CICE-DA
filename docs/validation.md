@@ -70,7 +70,7 @@ Tests: `icemodel_m1_{winter,summer}_{case,icedrv,icemodel,parameters,compare}`.
   scale_factor and the shortwave bands. The required tolerance was 1e-12 relative; the measured
   difference is 0.
 - **The columns change, so the match is not trivial:**
-  - Winter: thin ice grows by up to 3 cm, Tsfc changes by up to 20 K, and ponds freeze over.
+  - Winter: thin ice grows by up to 3 cm, and Tsfc changes by up to 20 K.
   - Summer: new ice melts (aice 0.072 → 0.067), and ponds and snow change.
 - **Budgets:** Icepack's own energy, water and salt conservation checks (`conserv_check`) run
   every step in both models and never fail.
@@ -82,3 +82,59 @@ order of the sums across tasks.
 
 **Note:** the column driver (`icemodel_columns.x`) is started with `mpiexec -n 1`. Started
 without a launcher, Intel MPI's singleton start sometimes ends with SIGPIPE on Ursa.
+
+## M3: free drift, transport, ridging (test grid)
+
+**Implementation:**
+- **Neighbours.** Node neighbours, U-point corners and the four T cells around a U point come
+  from (i, j) arithmetic on the nodes' global indices, with the tripole fold applied (`IceMesh`).
+  No atlas connectivity is built and the geometry's mesh is not touched. The mesh's quads are
+  used only to check that layout.
+- **U points.** A U point is stored on the SW node of its quad, so its halo exchange is the
+  geometry's node halo exchange.
+- **Free drift.** Air stress (Icepack's `strairxT`, T→U area mean), water drag with turning angle
+  (cosw = 1, sinw = 0 as in CICE), Coriolis and geostrophic tilt. The solve is implicit in the
+  drag and the Coriolis force, with 8 Picard iterations on |u_ocn − u|.
+- **Transport.** Upwind on the T–T faces; the face velocity is the mean of the face's two corner
+  U points. Each cell computes all four of its faces from its own corners, so a face's flux is
+  bit-for-bit opposite in the two cells, including across the fold. Substeps keep each cell's
+  outflow at or below 0.9 of its content, using a global maximum.
+- **Ridging.** `icepack_step_ridge`, with rdg_conv = −min(div, 0) and
+  rdg_shear = ½(Δ − |div|) from the model's strain rates.
+
+**Tests:**
+
+| Test | What | Result |
+|---|---|---|
+| `icemodel_m3_conservation` | 9 h on 6 tasks, free drift + transport only: no thermodynamics, and no ridging (ridging sends part of the snow on ridged ice to the ocean) | relative changes: area 1.3e-15, ice volume 1.2e-15, snow volume −1.5e-15, salt −1.3e-14, enthalpy 2.6e-15. Minimum aicen, vicen and vsnon are 0. |
+| `icemodel_m3_full_np{1,2,6,12}` + `_decomposition_np*` | full model (thermodynamics, free drift, transport, ridging) for 9 h | restarts **bit-identical** on 1, 2, 6 and 12 tasks. On 12 tasks the fold row is split over 3 tasks. |
+| `icemodel_m3_rotation_np{1,12}` + checks | solid-body rotation at 10 m/s for 1100 steps (3.8 days). Its axis is at the longitude of a tripole pole, so over the pole the flow crosses the fold at right angles. The ice blob starts at 170E, 72N. | area, ice volume, snow volume and salt conserved to ≤ 1.6e-15. min aicen 5.5e-8. A tracer with a uniform mixing ratio stays uniform to 3e-14. In open ocean the largest jump between fold neighbours is 0.096, against 0.079 between ordinary neighbours near the fold (seam ratio 1.2: no seam). 1 and 12 tasks are bit-identical. |
+
+## M4: mEVP (test grid)
+
+**Implementation.** The stresses are stressp, stressm and stress12 at the four corners of each
+T cell, as in the CICE restart, and they carry over between steps.
+- **Strain rates** use one-sided differences along the faces through each corner, with the
+  curvilinear metric terms.
+- **Stress divergence** is the exact adjoint of the strain rates: the gradient of the discrete
+  deformation work with corner quadrature, the variational form of Hunke and Dukowicz.
+- **Rheology:** elliptical yield curve with e = 2, Hibler capping with Δmin = 1e-11 s⁻¹,
+  replacement pressure, and Icepack's strength (kstrength = 1, Rothrock, Cf = 17).
+- **Iteration:** a fixed number N; α, β and N are set in the YAML.
+
+**Tests:**
+- **Convergence (`icemodel_m4_mevp_convergence`):** with α = β = 30, N = 250 and 2N = 500 give
+  velocities that differ by at most 1.4e-5 m/s after 1 h (accept: < 1e-4).
+- **The iteration converges to a VP solution that does not depend on α:**
+  - α = 30 with N = 500 and N = 1000 differ by 6e-9 m/s.
+  - α = 100 with N = 1000 and N = 2000 differ by 3e-6 m/s.
+  - α = 30 with N = 1000 and α = 100 with N = 2000 differ by 2.6e-10 m/s.
+  - The iteration error decays like (1 − 1/α)^N. With the plan's α = β = 300, N = 120 and
+    N = 240 still differ by 2.5 cm/s, and N = 1000 and N = 2000 by 2e-3 m/s.
+  - So the plan's default (α = β = 300, N = 120) is far from converged. On the 1/4° grid α must
+    stay large enough for stability, so convergence needs N of several α. To be decided with
+    the real-grid runs (M4 below).
+- **Decomposition (`icemodel_m4_decomposition`):** the full model with mEVP for 9 h is
+  bit-identical on 1 and 12 tasks.
+- **Bounds (`icemodel_m4_bounds`):** after 9 h the largest speed is 0.145 m/s, no aicen, vicen or
+  vsnon is negative, and the largest aice is ≤ 1 + 1e-6.

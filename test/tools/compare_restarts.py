@@ -21,6 +21,8 @@ def main():
     p.add_argument("a")
     p.add_argument("b")
     p.add_argument("--tol", type=float, default=0.0)
+    p.add_argument("--atol", type=float, default=-1.0,
+                   help="absolute tolerance instead of the relative one")
     p.add_argument("--vars", default="")
     p.add_argument("--exclude", default="")
     p.add_argument("--json", default="")
@@ -47,7 +49,10 @@ def main():
             scale = float(np.nanmax(np.abs(a))) if a.size else 0.0
             rel = dmax / scale if scale > 0 else dmax
             report[v] = {"max_abs_diff": dmax, "rel": rel, "n_diff": int((d > 0).sum())}
-            ok = (dmax == 0.0) if args.tol == 0.0 else (rel <= args.tol)
+            if args.atol >= 0.0:
+                ok = dmax <= args.atol
+            else:
+                ok = (dmax == 0.0) if args.tol == 0.0 else (rel <= args.tol)
             if not ok:
                 failed.append(v)
             worst = max(worst, rel)

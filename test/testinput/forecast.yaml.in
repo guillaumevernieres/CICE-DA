@@ -33,7 +33,7 @@ model:
     ridging: @RIDGING@
   dynamics:
     rheology: @RHEOLOGY@
-    mevp: {iterations: @MEVP_N@, alpha: 300, beta: 300}
+    mevp: {iterations: @MEVP_N@, alpha: @ALPHA@, beta: @ALPHA@}
   transport: @TRANSPORT@
   forcing:
     datapath: @DATA@/ice
@@ -41,6 +41,7 @@ model:
     first: 2021-01-01T00:00:00Z
     interval: 10800
 forecast length: @LENGTH@
+budget file: @OUT@/@NAME@.budget.json
 output:
   frequency: @LENGTH@
   write initial: @WRITE_INITIAL@

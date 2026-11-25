@@ -6,6 +6,7 @@
 // template restart (the initial condition's by default), updated in place.
 
 #include <filesystem>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <sstream>
@@ -85,6 +86,7 @@ class IceForecast : public oops::Application {
 
     model.initialize(xx);
     const mist::ModelAuxControl aux(geom, eckit::LocalConfiguration());
+    const Budget initialBudget = model.budget();
 
     // output times
     const util::DateTime t0 = xx.validTime();
@@ -130,6 +132,22 @@ class IceForecast : public oops::Application {
     model.finalize(xx);
 
     const Budget b = model.budget();
+    // budgets for the tests: initial and final, JSON, from task 0
+    if (conf.has("budget file") && comm.rank() == 0) {
+      std::ofstream bf(conf.getString("budget file"));
+      bf << std::setprecision(17) << "{";
+      auto put = [&bf](const char * name, const Budget & x, bool last) {
+        bf << "\"" << name << "\": {\"area\": " << x.area << ", \"ice_volume\": " << x.iceVolume
+           << ", \"snow_volume\": " << x.snowVolume << ", \"salt\": " << x.salt
+           << ", \"enthalpy\": " << x.enthalpy << ", \"min_aicen\": " << x.minAicen
+           << ", \"min_vicen\": " << x.minVicen << ", \"min_vsnon\": " << x.minVsnon
+           << ", \"max_aice\": " << x.maxAice << ", \"max_speed\": " << x.maxSpeed << "}"
+           << (last ? "" : ", ");
+      };
+      put("initial", initialBudget, false);
+      put("final", b, true);
+      bf << "}" << std::endl;
+    }
     oops::Log::test() << std::setprecision(14) << "Final budget: area " << b.area
                       << " ice volume " << b.iceVolume << " snow volume " << b.snowVolume
                       << " salt " << b.salt << " enthalpy " << b.enthalpy << std::endl;
