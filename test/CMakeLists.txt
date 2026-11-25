@@ -11,6 +11,62 @@ ecbuild_add_test(TARGET  icemodel_core_namelist_calendar
                  LIBS    icemodel_core
                  ARGS    ${CMAKE_CURRENT_SOURCE_DIR}/testinput/ice_in.gfs)
 
+# --- M1: Icepack columns against the reference driver icedrv ----------------------------------
+# icedrv (configuration/driver), unmodified, built from the same Icepack with the same flags
+set(ICEDRV_DIR ${PROJECT_SOURCE_DIR}/external/icepack/configuration/driver)
+file(GLOB ICEDRV_SOURCES ${ICEDRV_DIR}/*.F90)
+add_executable(icedrv_ref.x ${ICEDRV_SOURCES})
+set_target_properties(icedrv_ref.x PROPERTIES
+  Fortran_PREPROCESS ON
+  Fortran_MODULE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/icedrv_mod
+  RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+target_compile_definitions(icedrv_ref.x PRIVATE NXGLOB=21 NICELYR=7 NSNWLYR=1 NICECAT=5
+  NFSDCAT=1 TRAGE=1 TRFY=1 TRLVL=1 TRPND=1 TRSNOW=0 TRBRI=0 NTRISO=0 NTRAERO=1 NBGCLYR=1
+  TRALG=0 TRBGCZ=0 TRDOC=0 TRDIC=0 TRDON=0 TRFED=0 TRFEP=0 TRZAERO=0 TRBGCS=0 USE_NETCDF)
+target_compile_options(icedrv_ref.x PRIVATE ${ICEMODEL_Fortran_FP_FLAGS})
+target_link_libraries(icedrv_ref.x icepack NetCDF::NetCDF_Fortran)
+
+ecbuild_add_executable(TARGET  icemodel_columns.x
+                       SOURCES core/icemodel_columns.cc
+                       LIBS    icemodel_core NetCDF::NetCDF_C)
+
+# 20 wet columns (pack, MIZ, thin, new, melting) + icedrv's land column, 9 h of 300 s steps,
+# winter and summer default forcing: icemodel must match icedrv to 1e-12 (relative)
+foreach(season winter summer)
+  set(CASE ${CMAKE_CURRENT_BINARY_DIR}/m1_${season})
+  ecbuild_add_test(TARGET  icemodel_m1_${season}_case
+                   TYPE    SCRIPT
+                   COMMAND ${TOOLS}/make_column_case.py
+                   ARGS    ${CMAKE_CURRENT_SOURCE_DIR}/testinput/ice_in.gfs
+                           ${PROJECT_SOURCE_DIR}/external/icepack/configuration/scripts/icepack_in
+                           ${CASE} ${season} 108 300)
+  ecbuild_add_test(TARGET  icemodel_m1_${season}_icedrv
+                   TYPE    SCRIPT
+                   COMMAND ${TOOLS}/run_in.sh
+                   ARGS    ${CASE} icedrv.log $<TARGET_FILE:icedrv_ref.x>
+                   TEST_DEPENDS icemodel_m1_${season}_case)
+  # launched by mpiexec: an MPI singleton start fails now and then (SIGPIPE) on Ursa
+  ecbuild_add_test(TARGET  icemodel_m1_${season}_icemodel
+                   MPI     1
+                   OMP     1
+                   COMMAND $<TARGET_FILE:icemodel_columns.x>
+                   ARGS    ice_in iced_in.nc icemodel_out.nc 108 300 2015-01-01T00:00:00Z
+                           ${season} icemodel_parameters.txt
+                   WORKING_DIRECTORY ${CASE}
+                   TEST_DEPENDS icemodel_m1_${season}_case)
+  ecbuild_add_test(TARGET  icemodel_m1_${season}_parameters
+                   TYPE    SCRIPT
+                   COMMAND ${TOOLS}/compare_parameters.py
+                   ARGS    ${CASE}/icemodel_parameters.txt ${CASE}/icedrv.log
+                   TEST_DEPENDS icemodel_m1_${season}_icedrv icemodel_m1_${season}_icemodel)
+  ecbuild_add_test(TARGET  icemodel_m1_${season}_compare
+                   TYPE    SCRIPT
+                   COMMAND ${TOOLS}/compare_restarts.py
+                   ARGS    ${CASE}/restart/iced.2015-01-01-32400.nc ${CASE}/icemodel_out.nc
+                           --tol 1e-12 --json ${CASE}/m1_compare.json
+                   TEST_DEPENDS icemodel_m1_${season}_icedrv icemodel_m1_${season}_icemodel)
+endforeach()
+
 if(NOT ICEMODEL_IJEDI)
   return()
 endif()
@@ -97,3 +153,16 @@ foreach(np 1 6)
                            ${TEST_OUT}/icemodel_m0_roundtrip_np${np}.2021-01-01-00000.nc
                    TEST_DEPENDS icemodel_m0_roundtrip_np${np})
 endforeach()
+
+# M1 on the i-JEDI test grid: columns only (no dynamics, no transport), history forcing,
+# 9 h; 1 and 6 tasks must agree bit for bit
+foreach(np 1 6)
+  icemodel_forecast_test(NAME icemodel_m1_grid_np${np} NP ${np} LENGTH PT9H
+                         RHEOLOGY none TRANSPORT none)
+endforeach()
+ecbuild_add_test(TARGET  icemodel_m1_grid_decomposition
+                 TYPE    SCRIPT
+                 COMMAND ${TOOLS}/compare_restarts.py
+                 ARGS    ${TEST_OUT}/icemodel_m1_grid_np1.2021-01-01-32400.nc
+                         ${TEST_OUT}/icemodel_m1_grid_np6.2021-01-01-32400.nc
+                 TEST_DEPENDS icemodel_m1_grid_np1 icemodel_m1_grid_np6)

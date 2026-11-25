@@ -124,6 +124,7 @@ module icemodel_icepack_bridge
   public :: icb_tracer_meta, icb_query_real, icb_init_columns, icb_step_thermo
   public :: icb_step_ridge, icb_step_radiation, icb_strength, icb_failed_column
   public :: icb_init_shortwave, icb_freezing_temperature, icb_reset_fluxes, icb_aggregate
+  public :: icb_write_parameters
 
 contains
 
@@ -369,7 +370,7 @@ contains
          snwgrain_in=snwgrain, rsnw_fall_in=rsnw_fall, rsnw_tmax_in=rsnw_tmax, &
          rhosnew_in=rhosnew, rhosmin_in=rhosmin, rhosmax_in=rhosmax, &
          windmin_in=windmin, drhosdwind_in=drhosdwind, snwlvlfac_in=snwlvlfac)
-    call icepack_init_tracer_sizes(ntrcr_in=ntrcr, ncat_in=ncat, nilyr_in=nilyr, &
+    call icepack_init_tracer_sizes(ntrcr_in=ntrcr, ntrcr_o_in=ntrcr, ncat_in=ncat, nilyr_in=nilyr, &
          nslyr_in=nslyr, nblyr_in=nblyr, nfsd_in=nfsd, n_iso_in=n_iso, n_aero_in=n_aero)
     call icepack_init_tracer_flags(tr_iage_in=tr_iage, tr_FY_in=tr_FY, tr_lvl_in=tr_lvl, &
          tr_aero_in=tr_aero, tr_iso_in=tr_iso, tr_snow_in=tr_snow, tr_pond_in=tr_pond, &
@@ -774,6 +775,21 @@ contains
     strata = nt_strata
     base = trcr_base
   end subroutine icb_tracer_meta
+
+  ! ---------------------------------------------------------------------------------------------
+  !> Write every Icepack parameter, tracer flag, size and index to a file (configuration check)
+  subroutine icb_write_parameters(cpath) bind(C, name='icb_write_parameters')
+    character(kind=c_char), intent(in) :: cpath(*)
+    character(len=cll) :: path
+    integer :: u
+    call c2f(cpath, path)
+    open(newunit=u, file=trim(path), status='replace', action='write')
+    call icepack_write_parameters(u)
+    call icepack_write_tracer_flags(u)
+    call icepack_write_tracer_sizes(u)
+    call icepack_write_tracer_indices(u)
+    close(u)
+  end subroutine icb_write_parameters
 
   ! ---------------------------------------------------------------------------------------------
   !> Sea freezing temperature (C) of salinity sss (ppt), with tfrz_option.

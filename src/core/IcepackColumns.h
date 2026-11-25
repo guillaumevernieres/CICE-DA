@@ -36,6 +36,8 @@ class IcepackColumns {
   static double constant(const std::string & name);
   static int setting(const std::string & name);
   static double freezingTemperature(double sss);
+  /// Write Icepack's parameters, tracer flags, sizes and indices to a file
+  static void writeParameters(const std::string & path);
 
   /// State -> columns (aicen, vicen, vsnon, tracers) and aggregation
   void stateToColumns(const IceState &);

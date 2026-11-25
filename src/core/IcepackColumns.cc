@@ -24,6 +24,7 @@ int icb_step_thermo(double dt, double yday);
 int icb_strength();
 int icb_step_ridge(double dt, int ndtd);
 int icb_step_radiation(double dt, double yday, double sec);
+void icb_write_parameters(const char * path);
 }
 
 namespace icemodel {
@@ -32,7 +33,7 @@ bool IcepackColumns::initialised_ = false;
 
 namespace {
 // ice_in groups whose keys are column-physics parameters
-const char * kGroups[] = {"grid_nml", "tracer_nml", "thermo_nml", "dynamics_nml",
+const char * kGroups[] = {"setup_nml", "grid_nml", "tracer_nml", "thermo_nml", "dynamics_nml",
                           "shortwave_nml", "ponds_nml", "snow_nml", "forcing_nml"};
 }  // namespace
 
@@ -121,6 +122,9 @@ IcepackColumns::~IcepackColumns() = default;
 double IcepackColumns::constant(const std::string & name) { return icb_query_real(name.c_str()); }
 int IcepackColumns::setting(const std::string & name) { return icb_query_int(name.c_str()); }
 double IcepackColumns::freezingTemperature(double sss) { return icb_freezing_temperature(sss); }
+void IcepackColumns::writeParameters(const std::string & path) {
+  icb_write_parameters(path.c_str());
+}
 
 double * IcepackColumns::array(const std::string & name, int & rank, int shape[3]) const {
   void * p = icb_array(name.c_str(), &rank, shape);
