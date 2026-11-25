@@ -201,7 +201,15 @@ T cell, as in the CICE restart, and they carry over between steps.
 | mevp | +6h | 0.0078 | -0.0007 | 0.0089 | 0.0007 | 1.18 | 0.0052 | 0.7 | 0.021 | 0.99 | 0.175 / 0.172 |
 | mevp | +9h | 0.0115 | -0.0013 | 0.0183 | 0.0011 | 1.21 | 0.0078 | 1.1 | 0.025 | 0.99 | 0.177 / 0.174 |
 
-![cycle 2026-05-03 18Z](figures/cycle_2026050318.png)
+Figures are not kept in the repository. `test/tools/make_figures.sh <comroot> runs build/test`
+writes them to `runs/figures/`:
+- `plot_cycle.py`: one map per cycle.
+- `plot_velocity.py`: velocity maps.
+- `plot_summary.py`: the scorecard, mEVP convergence, the M1 columns, the fold rotation and the
+  timing.
+
+All of them are on one page: https://claude.ai/artifact/1fu58RFtiL77zrkGJYcK2V (private until
+shared).
 
 **M2 (columns only):**
 - The thermodynamics matches CICE's surface: the Tsfc RMS difference drops from 2.4 to 4.0 K
