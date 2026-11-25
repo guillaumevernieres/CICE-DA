@@ -137,10 +137,15 @@ class IceMesh {
   struct StencilReport {
     idx_t nOwnedWet = 0;
     idx_t missingNeighbours = 0;
+    /// Absent neighbours across the fold. i-JEDI's land fringe is built in (i, j) without the
+    /// fold, so a fold partner that is land farther than the fringe from any ocean in (i, j) is
+    /// not a node: it is land, and is treated as land.
+    idx_t missingAcrossFold = 0;
     idx_t missingCorners = 0;
     idx_t missingUCells = 0;
     idx_t foldNodes = 0;       // owned wet nodes on the fold row
     idx_t foldNeighbours = 0;  // neighbours reached across the fold
+    std::string firstMissing;  // (i, j) -> (di, dj) of the first missing neighbours
   };
   StencilReport checkStencils() const;
 

@@ -73,7 +73,7 @@ class IceForecast : public oops::Application {
          << " owned wet nodes (" << st.foldNodes << " on the fold row, " << st.foldNeighbours
          << " neighbours across the fold), missing: " << st.missingNeighbours
          << " neighbours, " << st.missingCorners << " corner U points, " << st.missingUCells
-         << " U-point cells";
+         << " U-point cells" << st.firstMissing;
       for (size_t r = 0; r < comm.size(); ++r) {
         if (r == comm.rank()) std::cout << os.str() << std::endl;
         comm.barrier();

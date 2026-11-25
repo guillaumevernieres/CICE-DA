@@ -369,7 +369,16 @@ IceMesh::StencilReport IceMesh::checkStencils() const {
     if (jIndex(n) == grid_.nj - 1) ++rep.foldNodes;
     for (int dj = -1; dj <= 1; ++dj) {
       for (int di = -1; di <= 1; ++di) {
-        if (nbr(n, di, dj) < 0) ++rep.missingNeighbours;
+        const bool acrossFold = grid_.fold && jIndex(n) + dj == grid_.nj;
+        if (nbr(n, di, dj) < 0 && acrossFold) {
+          ++rep.missingAcrossFold;
+        } else if (nbr(n, di, dj) < 0) {
+          if (rep.missingNeighbours < 4) {
+            rep.firstMissing += " (" + std::to_string(iIndex(n)) + "," + std::to_string(jIndex(n))
+                                + ")+(" + std::to_string(di) + "," + std::to_string(dj) + ")";
+          }
+          ++rep.missingNeighbours;
+        }
         if (nbrFlip(n, di, dj)) ++rep.foldNeighbours;
       }
     }
