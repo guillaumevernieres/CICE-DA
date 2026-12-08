@@ -11,6 +11,38 @@ ecbuild_add_test(TARGET  icemodel_core_namelist_calendar
                  LIBS    icemodel_core
                  ARGS    ${CMAKE_CURRENT_SOURCE_DIR}/testinput/ice_in.gfs)
 
+# Column physics TL (icepack_tl.F90) against finite differences of Icepack's own routines, and
+# its adjoint
+ecbuild_add_test(TARGET  icemodel_core_icepack_tl
+                 SOURCES core/test_icepack_tl.cc
+                 LIBS    icemodel_core
+                 ARGS    ${CMAKE_CURRENT_SOURCE_DIR}/testinput/ice_in.gfs
+                 MPI     1
+                 OMP     1)
+
+# Column physics TL of the vertical thermodynamics (icepack_tl_thermo.F90) against finite
+# differences of Icepack's thermo_vertical, and its adjoint
+ecbuild_add_test(TARGET  icemodel_core_icepack_tl_itd
+                 SOURCES core/test_icepack_tl_itd.cc
+                 LIBS    icemodel_core
+                 ARGS    ${CMAKE_CURRENT_SOURCE_DIR}/testinput/ice_in.gfs
+                 MPI     1
+                 OMP     1)
+
+ecbuild_add_test(TARGET  icemodel_core_icepack_tl_thermo
+                 SOURCES core/test_icepack_tl_thermo.cc
+                 LIBS    icemodel_core
+                 ARGS    ${CMAKE_CURRENT_SOURCE_DIR}/testinput/ice_in.gfs
+                 MPI     1
+                 OMP     1)
+
+# Forcing conventions (CICE standalone / JRA55: hold, rain-snow split, Tair cap)
+ecbuild_add_test(TARGET  icemodel_core_forcing
+                 SOURCES core/test_forcing.cc
+                 LIBS    icemodel_core
+                 MPI     1
+                 OMP     1)
+
 # --- M1: Icepack columns against the reference driver icedrv ----------------------------------
 # icedrv (configuration/driver), unmodified, built from the same Icepack with the same flags
 set(ICEDRV_DIR ${PROJECT_SOURCE_DIR}/external/icepack/configuration/driver)
@@ -84,9 +116,12 @@ ecbuild_add_test(TARGET  icemodel_setup_testdata
 
 # --- driver tests ---------------------------------------------------------------------------
 # icemodel_forecast_test(NAME n NP np LENGTH PTxH [RHEOLOGY r] [TRANSPORT t] [THERMO b]
-#                        [RIDGING b] [MEVP_N n] [WRITE_INITIAL b] [DEPENDS ...])
+#                        [RIDGING b] [MEVP_N n] [WRITE_INITIAL b] [FRINGE n]
+#                        [IC_FILE f IC_DATE d] [DEPENDS ...])
+# FRINGE: run on the ice subgrid with that fringe. IC_FILE (in the output directory) and
+# IC_DATE: start from one of the tests' restarts instead of the test restart
 function(icemodel_forecast_test)
-  cmake_parse_arguments(T "" "NAME;NP;LENGTH;RHEOLOGY;TRANSPORT;THERMO;RIDGING;MEVP_N;ALPHA;WRITE_INITIAL"
+  cmake_parse_arguments(T "" "NAME;NP;LENGTH;RHEOLOGY;TRANSPORT;THERMO;RIDGING;MEVP_N;ALPHA;WRITE_INITIAL;FRINGE;IC_FILE;IC_DATE"
                         "DEPENDS" ${ARGN})
   set(NAME ${T_NAME})
   set(NP ${T_NP})
@@ -114,6 +149,20 @@ function(icemodel_forecast_test)
   set(ALPHA 300)
   if(T_ALPHA)
     set(ALPHA ${T_ALPHA})
+  endif()
+  set(IC_DIR ${TEST_DATA}/ice)
+  set(IC_FILE cice_restart.nc)
+  set(IC_DATE 2021-01-01T00:00:00Z)
+  if(T_IC_FILE)
+    set(IC_DIR ${TEST_OUT})
+    set(IC_FILE ${T_IC_FILE})
+    set(IC_DATE ${T_IC_DATE})
+  endif()
+  set(SUBGRID false)
+  set(FRINGE 8)
+  if(T_FRINGE)
+    set(SUBGRID true)
+    set(FRINGE ${T_FRINGE})
   endif()
   set(WRITE_INITIAL false)
   if(DEFINED T_WRITE_INITIAL)
@@ -146,8 +195,18 @@ function(icemodel_forecast_test)
                    TEST_DEPENDS icemodel_setup_testdata ${NAME}_clean ${T_DEPENDS})
 endfunction()
 
-# icemodel_rotation_test(NAME n NP np): solid-body rotation across the fold
+# icemodel_rotation_test(NAME n NP np [SCHEME upwind|mpdata] [TEMPLATE file]): solid-body
+# rotation (default template: across the fold)
 function(icemodel_rotation_test NAME NP)
+  cmake_parse_arguments(T "" "SCHEME;TEMPLATE" "" ${ARGN})
+  set(SCHEME upwind)
+  if(T_SCHEME)
+    set(SCHEME ${T_SCHEME})
+  endif()
+  set(TEMPLATE rotation.yaml.in)
+  if(T_TEMPLATE)
+    set(TEMPLATE ${T_TEMPLATE})
+  endif()
   if(NP EQUAL 1)
     set(LAYOUT "1, 1")
   elseif(NP EQUAL 12)
@@ -157,7 +216,7 @@ function(icemodel_rotation_test NAME NP)
   endif()
   set(DATA ${TEST_DATA})
   set(OUT ${TEST_OUT})
-  configure_file(${CMAKE_CURRENT_SOURCE_DIR}/testinput/rotation.yaml.in
+  configure_file(${CMAKE_CURRENT_SOURCE_DIR}/testinput/${TEMPLATE}
                  ${CMAKE_CURRENT_BINARY_DIR}/testinput/${NAME}.yaml @ONLY)
   ecbuild_add_test(TARGET  ${NAME}
                    MPI     ${NP}
@@ -167,9 +226,58 @@ function(icemodel_rotation_test NAME NP)
                    TEST_DEPENDS icemodel_setup_testdata)
 endfunction()
 
+# Diagnostic: the geometry's node function space against what atlas' gather/scatter assume
+ecbuild_add_executable(TARGET  icemodel_mesh_check.x
+                       SOURCES mains/icemodel_mesh_check.cc
+                       LIBS    icemodel_ijedi)
+
 ecbuild_add_executable(TARGET  icemodel_rotation.x
                        SOURCES mains/icemodel_rotation.cc
                        LIBS    icemodel_ijedi)
+
+# TL phase 3: transport TL and adjoint (UpwindTL) on the rotation across the fold, 1, 6 and 12
+# tasks: dot-product test, finite differences of the nonlinear upwind, and the same A dx on
+# every decomposition. The same for the displacement W(x, d) (Upwind::displace) and its TL/AD
+# with respect to the state and the displacement, plus its conservation, bounds and the tracers
+# of the cells that receive ice
+ecbuild_add_executable(TARGET  icemodel_transport_tl.x
+                       SOURCES mains/icemodel_transport_tl.cc
+                       LIBS    icemodel_ijedi)
+foreach(np 1 6 12)
+  if(np EQUAL 1)
+    set(LAYOUT "1, 1")
+  elseif(np EQUAL 6)
+    set(LAYOUT "3, 2")
+  else()
+    set(LAYOUT "4, 3")
+  endif()
+  set(NP ${np})
+  set(NAME icemodel_tl_transport_np${np})
+  set(DATA ${TEST_DATA})
+  set(OUT ${TEST_OUT})
+  configure_file(${CMAKE_CURRENT_SOURCE_DIR}/testinput/transport_tl.yaml.in
+                 ${CMAKE_CURRENT_BINARY_DIR}/testinput/${NAME}.yaml @ONLY)
+  ecbuild_add_test(TARGET  ${NAME}
+                   MPI     ${np}
+                   OMP     1
+                   COMMAND $<TARGET_FILE:icemodel_transport_tl.x>
+                   ARGS    ${CMAKE_CURRENT_BINARY_DIR}/testinput/${NAME}.yaml
+                   TEST_DEPENDS icemodel_setup_testdata)
+endforeach()
+foreach(np 6 12)
+  ecbuild_add_test(TARGET  icemodel_tl_transport_decomposition_np${np}
+                   TYPE    SCRIPT
+                   COMMAND ${TOOLS}/compare_json.py
+                   ARGS    ${TEST_OUT}/icemodel_tl_transport_np${np}.json
+                           ${TEST_OUT}/icemodel_tl_transport_np1.json
+                           sumsq_aicen<=1.000000001 sumsq_aicen>=0.999999999
+                           sumsq_vicen<=1.000000001 sumsq_vicen>=0.999999999
+                           sumsq_qice<=1.000000001 sumsq_qice>=0.999999999
+                           sumsq_hpnd<=1.000000001 sumsq_hpnd>=0.999999999
+                           disp_sumsq_aicen<=1.000000001 disp_sumsq_aicen>=0.999999999
+                           disp_sumsq_qice<=1.000000001 disp_sumsq_qice>=0.999999999
+                   TEST_DEPENDS icemodel_tl_transport_np${np} icemodel_tl_transport_np1)
+endforeach()
 
 # M0: restart round trip (read, write back), 1 and 6 tasks: bit-identical to the input
 foreach(np 1 6)
@@ -282,3 +390,310 @@ ecbuild_add_test(TARGET  icemodel_m4_bounds
                          final.min_aicen>=0 final.min_vicen>=0 final.min_vsnon>=0
                          final.max_aice<=1.000001
                  TEST_DEPENDS icemodel_m4_full_np12)
+
+# M7: MPDATA transport
+# conservation (dynamics and transport only, as M3), 9 h
+icemodel_forecast_test(NAME icemodel_m7_mpdata_conservation NP 6 LENGTH PT9H THERMO false
+                       RIDGING false TRANSPORT mpdata)
+ecbuild_add_test(TARGET  icemodel_m7_mpdata_conservation_check
+                 TYPE    SCRIPT
+                 COMMAND ${TOOLS}/budget_change.py
+                 ARGS    ${TEST_OUT}/icemodel_m7_mpdata_conservation.budget.json
+                 TEST_DEPENDS icemodel_m7_mpdata_conservation)
+ecbuild_add_test(TARGET  icemodel_m7_mpdata_conservation_values
+                 TYPE    SCRIPT
+                 COMMAND ${TOOLS}/check_json.py
+                 ARGS    ${TEST_OUT}/icemodel_m7_mpdata_conservation.budget.json
+                         |change.area|<=1e-13 |change.ice_volume|<=1e-13
+                         |change.snow_volume|<=1e-13 |change.salt|<=1e-13
+                         |change.enthalpy|<=1e-13 final.min_aicen>=0 final.min_vicen>=0
+                         final.min_vsnon>=0 final.max_speed>=0.01
+                 TEST_DEPENDS icemodel_m7_mpdata_conservation_check)
+# full model with mEVP and MPDATA, 9 h, 1 and 12 tasks: bit-identical, no negative ice
+foreach(np 1 12)
+  icemodel_forecast_test(NAME icemodel_m7_mpdata_full_np${np} NP ${np} LENGTH PT9H
+                         RHEOLOGY mevp TRANSPORT mpdata)
+endforeach()
+ecbuild_add_test(TARGET  icemodel_m7_mpdata_decomposition
+                 TYPE    SCRIPT
+                 COMMAND ${TOOLS}/compare_restarts.py
+                 ARGS    ${TEST_OUT}/icemodel_m7_mpdata_full_np1.2021-01-01-32400.nc
+                         ${TEST_OUT}/icemodel_m7_mpdata_full_np12.2021-01-01-32400.nc
+                 TEST_DEPENDS icemodel_m7_mpdata_full_np1 icemodel_m7_mpdata_full_np12)
+ecbuild_add_test(TARGET  icemodel_m7_mpdata_bounds
+                 TYPE    SCRIPT
+                 COMMAND ${TOOLS}/check_json.py
+                 ARGS    ${TEST_OUT}/icemodel_m7_mpdata_full_np12.budget.json final.max_speed<=0.5
+                         final.min_aicen>=0 final.min_vicen>=0 final.min_vsnon>=0
+                         final.max_aice<=1.000001
+                 TEST_DEPENDS icemodel_m7_mpdata_full_np12)
+# solid-body rotation across the fold, 1 and 12 tasks: conservation, positivity, uniform
+# mixing ratio, no seam, bit-identical
+foreach(np 1 12)
+  icemodel_rotation_test(icemodel_m7_rotation_np${np} ${np} SCHEME mpdata)
+endforeach()
+ecbuild_add_test(TARGET  icemodel_m7_rotation_check
+                 TYPE    SCRIPT
+                 COMMAND ${TOOLS}/check_json.py
+                 ARGS    ${TEST_OUT}/icemodel_m7_rotation_np12.json
+                         |area_rel_change|<=1e-13 |ice_volume_rel_change|<=1e-13
+                         |snow_volume_rel_change|<=1e-13 |salt_rel_change|<=1e-13
+                         min_aicen>=0 max_salinity_deviation<=1e-12 seam_ratio<=2
+                 TEST_DEPENDS icemodel_m7_rotation_np12)
+ecbuild_add_test(TARGET  icemodel_m7_rotation_decomposition
+                 TYPE    SCRIPT
+                 COMMAND ${TOOLS}/compare_restarts.py
+                 ARGS    ${TEST_OUT}/icemodel_m7_rotation_np1.nc ${TEST_OUT}/icemodel_m7_rotation_np12.nc
+                         --vars aicen,vicen
+                 TEST_DEPENDS icemodel_m7_rotation_np1 icemodel_m7_rotation_np12)
+# accuracy: a blob carried along 58S by a rotation about the Earth's axis (regular part of the
+# grid, no land): MPDATA keeps more of the peak and has a smaller error than upwind
+foreach(scheme upwind mpdata)
+  icemodel_rotation_test(icemodel_m7_zonal_${scheme} 12 SCHEME ${scheme}
+                         TEMPLATE rotation_zonal.yaml.in)
+endforeach()
+ecbuild_add_test(TARGET  icemodel_m7_zonal_accuracy
+                 TYPE    SCRIPT
+                 COMMAND ${TOOLS}/compare_json.py
+                 ARGS    ${TEST_OUT}/icemodel_m7_zonal_mpdata.json
+                         ${TEST_OUT}/icemodel_m7_zonal_upwind.json
+                         l2_error<=0.8 peak>=1.2
+                 TEST_DEPENDS icemodel_m7_zonal_upwind icemodel_m7_zonal_mpdata)
+
+# M8: ice subgrid (the model runs on the cells with ice, the open ocean that may freeze and a
+# fringe around them, decomposed evenly over the tasks)
+# full model with mEVP and MPDATA on the subgrid (fringe 6), 1 and 12 tasks: the ice is the same, bit for
+# bit, as on the full grid (M7); outside the subgrid the restart keeps the forcing it started
+# with (radiation and coupling fields) and the surface temperature of the empty categories
+# (Icepack resets it to Tf(sss) each step on the full grid), so those are compared where there
+# is ice
+set(M8_EXTRAS Tsfcn,scale_factor,coszen,swvdr,swvdf,swidr,swidf,strocnxT,strocnyT,fsnow)
+foreach(np 1 12)
+  icemodel_forecast_test(NAME icemodel_m8_subgrid_np${np} NP ${np} LENGTH PT9H
+                         RHEOLOGY mevp TRANSPORT mpdata FRINGE 6)
+  ecbuild_add_test(TARGET  icemodel_m8_subgrid_vs_full_np${np}
+                   TYPE    SCRIPT
+                   COMMAND ${TOOLS}/compare_restarts.py
+                   ARGS    ${TEST_OUT}/icemodel_m7_mpdata_full_np${np}.2021-01-01-32400.nc
+                           ${TEST_OUT}/icemodel_m8_subgrid_np${np}.2021-01-01-32400.nc
+                           --where-ice ${M8_EXTRAS}
+                   TEST_DEPENDS icemodel_m7_mpdata_full_np${np} icemodel_m8_subgrid_np${np})
+endforeach()
+ecbuild_add_test(TARGET  icemodel_m8_subgrid_decomposition
+                 TYPE    SCRIPT
+                 COMMAND ${TOOLS}/compare_restarts.py
+                 ARGS    ${TEST_OUT}/icemodel_m8_subgrid_np1.2021-01-01-32400.nc
+                         ${TEST_OUT}/icemodel_m8_subgrid_np12.2021-01-01-32400.nc
+                 TEST_DEPENDS icemodel_m8_subgrid_np1 icemodel_m8_subgrid_np12)
+# free drift and upwind (M3) on the subgrid, 6 tasks
+icemodel_forecast_test(NAME icemodel_m8_subgrid_upwind NP 6 LENGTH PT9H FRINGE 6)
+ecbuild_add_test(TARGET  icemodel_m8_subgrid_upwind_vs_full
+                 TYPE    SCRIPT
+                 COMMAND ${TOOLS}/compare_restarts.py
+                 ARGS    ${TEST_OUT}/icemodel_m3_full_np6.2021-01-01-32400.nc
+                         ${TEST_OUT}/icemodel_m8_subgrid_upwind.2021-01-01-32400.nc
+                         --where-ice ${M8_EXTRAS}
+                 TEST_DEPENDS icemodel_m3_full_np6 icemodel_m8_subgrid_upwind)
+
+# TL, phase 0: a restarted run continues exactly. 4 h, restart, 5 h against 9 h (mEVP, MPDATA,
+# subgrid rebuilt at the restart): bit-identical inside the subgrid; outside it the restart
+# keeps the forcing fields and the empty categories' Tsfcn (M8_EXTRAS)
+foreach(len 4 9)
+  icemodel_forecast_test(NAME icemodel_tl_cont_${len}h NP 6 LENGTH PT${len}H RHEOLOGY mevp
+                         TRANSPORT mpdata FRINGE 6)
+endforeach()
+icemodel_forecast_test(NAME icemodel_tl_cont_4h5h NP 6 LENGTH PT5H RHEOLOGY mevp
+                       TRANSPORT mpdata FRINGE 6
+                       IC_FILE icemodel_tl_cont_4h.2021-01-01-14400.nc
+                       IC_DATE 2021-01-01T04:00:00Z DEPENDS icemodel_tl_cont_4h)
+ecbuild_add_test(TARGET  icemodel_tl_restart_continuation
+                 TYPE    SCRIPT
+                 COMMAND ${TOOLS}/compare_restarts.py
+                 ARGS    ${TEST_OUT}/icemodel_tl_cont_9h.2021-01-01-32400.nc
+                         ${TEST_OUT}/icemodel_tl_cont_4h5h.2021-01-01-32400.nc
+                         --where-ice ${M8_EXTRAS}
+                 TEST_DEPENDS icemodel_tl_cont_9h icemodel_tl_cont_4h5h)
+
+# The linear model (IceLinearModel, transport TL until the column physics TL exists) over 4 h:
+# dot-product and gradient tests, the i-JEDI adapter's adjoint test, and the TL against the
+# nonlinear model from a state with more ice and snow volume, colder and saltier ice
+# (make_state_perturbation.py); and the adjoint sensitivity M'e of the category-1 area at one
+# cell (ice_representer.x): dot-product test over the window, <M g, e> = |g|^2. The same tests
+# with Icepack's column physics TL (icemodel_tlm_icepack*).
+set(TLM_DIR ${CMAKE_CURRENT_BINARY_DIR}/tlm)
+ecbuild_add_test(TARGET  icemodel_tlm_setup
+                 TYPE    SCRIPT
+                 COMMAND ${TOOLS}/tlm_test.py
+                 ARGS    setup ${CMAKE_CURRENT_BINARY_DIR}/testinput/icemodel_tl_cont_4h.yaml
+                         ${TLM_DIR}
+                 TEST_DEPENDS icemodel_setup_testdata)
+ecbuild_add_test(TARGET  icemodel_tlm
+                 MPI     6
+                 OMP     1
+                 COMMAND $<TARGET_FILE:ice_tlm_test.x>
+                 ARGS    ${TLM_DIR}/tlm.yaml
+                 TEST_DEPENDS icemodel_tlm_setup)
+ecbuild_add_test(TARGET  icemodel_tlm_check
+                 TYPE    SCRIPT
+                 COMMAND ${TOOLS}/tlm_test.py
+                 ARGS    check ${TLM_DIR}
+                 TEST_DEPENDS icemodel_tlm)
+ecbuild_add_test(TARGET  icemodel_tlm_icepack
+                 MPI     6
+                 OMP     1
+                 COMMAND $<TARGET_FILE:ice_tlm_test.x>
+                 ARGS    ${TLM_DIR}/tlm_icepack.yaml
+                 TEST_DEPENDS icemodel_tlm_setup)
+ecbuild_add_test(TARGET  icemodel_tlm_icepack_check
+                 TYPE    SCRIPT
+                 COMMAND ${TOOLS}/tlm_test.py
+                 ARGS    check ${TLM_DIR} tlm_icepack
+                 TEST_DEPENDS icemodel_tlm_icepack)
+ecbuild_add_test(TARGET  icemodel_representer
+                 MPI     6
+                 OMP     1
+                 COMMAND $<TARGET_FILE:ice_representer.x>
+                 ARGS    ${TLM_DIR}/representer.yaml
+                 TEST_DEPENDS icemodel_tlm_setup)
+# 4D-Var through oops (ice_var.x: IceModel and IceTLM registered in oops' factories of
+# ijedi::Traits): 4 h window, synthetic concentration obs on the cells with ice, control
+# variables aicen, vicen, vsnon, univariate B (diffusion, StdDev). Adjoint tests of the model,
+# the obs operator and the online G below 1e-10; the assimilated obs' Jo/n halved; nonzero
+# area and volume increments
+set(VAR_DIR ${CMAKE_CURRENT_BINARY_DIR}/var_testgrid)
+ecbuild_add_test(TARGET  icemodel_var_setup
+                 TYPE    SCRIPT
+                 COMMAND ${TOOLS}/make_var_case.py
+                 ARGS    ${CMAKE_CURRENT_BINARY_DIR}/testinput/icemodel_tl_cont_4h.yaml ${VAR_DIR}
+                         --window PT4H --synthetic ${TEST_DATA}/mom6/ocean_hgrid.nc
+                         --length-scale 300e3 --ninner 10 --thinning-km 0
+                         --min-abs-lat 0 --tests
+                 TEST_DEPENDS icemodel_setup_testdata)
+ecbuild_add_test(TARGET  icemodel_var_calibration
+                 MPI     6
+                 OMP     1
+                 COMMAND $<TARGET_FILE:ice_var.x>
+                 ARGS    errortoolbox ${VAR_DIR}/calib.yaml
+                 TEST_DEPENDS icemodel_var_setup)
+ecbuild_add_test(TARGET  icemodel_var
+                 TYPE    SCRIPT
+                 COMMAND ${TOOLS}/run_in.sh
+                 ARGS    ${VAR_DIR} var.log ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 6
+                         $<TARGET_FILE:ice_var.x> var ${VAR_DIR}/var.yaml
+                 TEST_DEPENDS icemodel_var_calibration)
+ecbuild_add_test(TARGET  icemodel_var_check
+                 TYPE    SCRIPT
+                 COMMAND ${TOOLS}/var_diagnostics.py
+                 ARGS    ${VAR_DIR} --hgrid ${TEST_DATA}/mom6/ocean_hgrid.nc --check
+                         --json ${VAR_DIR}/diagnostics.json
+                 TEST_DEPENDS icemodel_var)
+# Displacement analysis through oops: the same case with the displacement (sigma 50 km) among
+# the control variables (identity correlation), the ice displaced at the start of
+# the model's first step. Two linear models: IceTLM (4D-Var), and IceTLM with identity steps and
+# identity correlation of the ice controls (the 3D-FGAT of the operational runs, where only the TL
+# of the displacement at step 0 is not the identity). Adjoint tests below
+# 1e-10, Jo/n halved, a nonzero displacement in the last run of the model
+foreach(_case disp disp_fgat)
+  set(_dir ${CMAKE_CURRENT_BINARY_DIR}/var_testgrid_${_case})
+  set(_lm "")
+  if(_case STREQUAL "disp_fgat")
+    # the ice controls' correlation is the identity, as in the operational 3D-FGAT
+    set(_lm --linear-model identity --correlation identity)
+  endif()
+  ecbuild_add_test(TARGET  icemodel_var_${_case}_setup
+                   TYPE    SCRIPT
+                   COMMAND ${TOOLS}/make_var_case.py
+                   ARGS    ${CMAKE_CURRENT_BINARY_DIR}/testinput/icemodel_tl_cont_4h.yaml ${_dir}
+                           --window PT4H --synthetic ${TEST_DATA}/mom6/ocean_hgrid.nc
+                           --length-scale 300e3 --ninner 10 --thinning-km 0
+                           --min-abs-lat 0 --tests --displacement 50 ${_lm}
+                   TEST_DEPENDS icemodel_setup_testdata)
+  ecbuild_add_test(TARGET  icemodel_var_${_case}_calibration
+                   MPI     6
+                   OMP     1
+                   COMMAND $<TARGET_FILE:ice_var.x>
+                   ARGS    errortoolbox ${_dir}/calib.yaml
+                   TEST_DEPENDS icemodel_var_${_case}_setup)
+  ecbuild_add_test(TARGET  icemodel_var_${_case}
+                   TYPE    SCRIPT
+                   COMMAND ${TOOLS}/run_in.sh
+                   ARGS    ${_dir} var.log ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 6
+                           $<TARGET_FILE:ice_var.x> var ${_dir}/var.yaml
+                   TEST_DEPENDS icemodel_var_${_case}_calibration)
+  ecbuild_add_test(TARGET  icemodel_var_${_case}_check
+                   TYPE    SCRIPT
+                   COMMAND ${TOOLS}/var_diagnostics.py
+                   ARGS    ${_dir} --hgrid ${TEST_DATA}/mom6/ocean_hgrid.nc --check
+                           --json ${_dir}/diagnostics.json
+                   TEST_DEPENDS icemodel_var_${_case})
+endforeach()
+# Dirac test of the B of the displacement analysis (identity correlation): dx is sigma_d^2 at the
+# Dirac point and zero elsewhere, the area too
+ecbuild_add_test(TARGET  icemodel_var_disp_fgat_dirac
+                 MPI     6
+                 OMP     1
+                 COMMAND $<TARGET_FILE:ice_var.x>
+                 ARGS    errortoolbox ${CMAKE_CURRENT_BINARY_DIR}/var_testgrid_disp_fgat/dirac.yaml
+                 TEST_DEPENDS icemodel_var_disp_fgat_calibration)
+ecbuild_add_test(TARGET  icemodel_var_disp_fgat_dirac_check
+                 TYPE    SCRIPT
+                 COMMAND ${TOOLS}/dirac_check.py
+                 ARGS    ${CMAKE_CURRENT_BINARY_DIR}/var_testgrid_disp_fgat
+                 TEST_DEPENDS icemodel_var_disp_fgat_dirac)
+
+# The complete physical balance (balance/): all 35 ice controls (a, v, vs, Ts, q, S, qs per
+# category) and B = K Sigma C Sigma^T K^T, K the ice-only TorchBalance blocks (A-E, F2), C the
+# diffusion; without and with the displacement (sigma 50 km, identity correlation). The emulators
+# are exported by make_var_case.py --balance (a Python with torch), and ice_var.x runs with the
+# Torch build of SABER (balance/jedi/build_saber_torch.sbatch) first on LD_LIBRARY_PATH. Checks:
+# the adjoint tests, Jo/n halved, and the balance's dv ~ h_b da in the increment
+set(ICEMODEL_BALANCE_PYTHON "/scratch3/NCEPDEV/da/Guillaume.Vernieres/venvs/mlvb/bin/python"
+    CACHE FILEPATH "Python with torch, for the balance tests")
+set(ICEMODEL_SABER_TORCH_LIB "${PROJECT_SOURCE_DIR}/balance/jedi/build-saber-torch/lib"
+    CACHE PATH "libsaber.so built with Torch (TorchBalance)")
+set(ICEMODEL_TORCH_LIB "/scratch3/NCEPDEV/da/Guillaume.Vernieres/sandboxes/pytorch/install-release/lib"
+    CACHE PATH "libtorch")
+if(EXISTS ${ICEMODEL_BALANCE_PYTHON} AND EXISTS ${ICEMODEL_SABER_TORCH_LIB}/libsaber.so
+   AND EXISTS ${ICEMODEL_TORCH_LIB})
+  set(_torch_env "LD_LIBRARY_PATH=${ICEMODEL_SABER_TORCH_LIB}:${ICEMODEL_TORCH_LIB}:$ENV{LD_LIBRARY_PATH}")
+  foreach(_case balance balance_disp)
+    set(_dir ${CMAKE_CURRENT_BINARY_DIR}/var_testgrid_${_case})
+    set(_extra --balance)
+    if(_case STREQUAL "balance_disp")
+      list(APPEND _extra --displacement 50)
+    endif()
+    ecbuild_add_test(TARGET  icemodel_var_${_case}_setup
+                     TYPE    SCRIPT
+                     COMMAND ${ICEMODEL_BALANCE_PYTHON}
+                     ARGS    ${TOOLS}/make_var_case.py
+                             ${CMAKE_CURRENT_BINARY_DIR}/testinput/icemodel_tl_cont_4h.yaml ${_dir}
+                             --window PT4H --synthetic ${TEST_DATA}/mom6/ocean_hgrid.nc
+                             --length-scale 300e3 --ninner 10 --thinning-km 0
+                             --min-abs-lat 0 --tests ${_extra}
+                     ENVIRONMENT PYTHONPATH=  # the venv's own packages, not the spack stack's
+                     TEST_DEPENDS icemodel_setup_testdata)
+    ecbuild_add_test(TARGET  icemodel_var_${_case}_calibration
+                     MPI     6
+                     OMP     1
+                     COMMAND $<TARGET_FILE:ice_var.x>
+                     ARGS    errortoolbox ${_dir}/calib.yaml
+                     ENVIRONMENT ${_torch_env}
+                     TEST_DEPENDS icemodel_var_${_case}_setup)
+    ecbuild_add_test(TARGET  icemodel_var_${_case}
+                     TYPE    SCRIPT
+                     COMMAND ${TOOLS}/run_in.sh
+                     ARGS    ${_dir} var.log ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 6
+                             $<TARGET_FILE:ice_var.x> var ${_dir}/var.yaml
+                     ENVIRONMENT ${_torch_env}
+                     TEST_DEPENDS icemodel_var_${_case}_calibration)
+    ecbuild_add_test(TARGET  icemodel_var_${_case}_check
+                     TYPE    SCRIPT
+                     COMMAND ${TOOLS}/var_diagnostics.py
+                     ARGS    ${_dir} --hgrid ${TEST_DATA}/mom6/ocean_hgrid.nc --check
+                             --json ${_dir}/diagnostics.json
+                     TEST_DEPENDS icemodel_var_${_case})
+  endforeach()
+else()
+  message(STATUS "icemodel: no balance tests (needs ${ICEMODEL_BALANCE_PYTHON}, "
+                 "${ICEMODEL_SABER_TORCH_LIB}/libsaber.so and ${ICEMODEL_TORCH_LIB})")
+endif()

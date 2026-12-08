@@ -19,11 +19,11 @@ geometry:
     MINIMUM_DEPTH: 0.5
 check mesh: true
 initial condition:
-  date: 2021-01-01T00:00:00Z
+  date: @IC_DATE@
   io:
     filetype: cice
-    datapath: @DATA@/ice
-    restart_file: cice_restart.nc
+    datapath: @IC_DIR@
+    restart_file: @IC_FILE@
 model:
   tstep: PT1H
   icepack:
@@ -35,6 +35,7 @@ model:
     rheology: @RHEOLOGY@
     mevp: {iterations: @MEVP_N@, alpha: @ALPHA@, beta: @ALPHA@}
   transport: @TRANSPORT@
+  subgrid: {enabled: @SUBGRID@, fringe: @FRINGE@}
   forcing:
     datapath: @DATA@/ice
     file pattern: hist.%Y-%m-%d-%s.nc

@@ -27,8 +27,8 @@
 #include "ijedi/Geometry/mom6/GeometryMOM6.h"
 #include "ijedi/State/State.h"
 
-#include "Calendar.h"
-#include "IceMesh.h"
+#include "util/Calendar.h"
+#include "grid/IceMesh.h"
 #include "CiceRestartWriter.h"
 #include "IceMeshFromGeometry.h"
 #include "IceModel.h"
@@ -85,6 +85,18 @@ class IceForecast : public oops::Application {
     }
 
     model.initialize(xx);
+
+    // decomposition (for figures): one file per task and grid, the global indices of its owned
+    // cells, <prefix>.<full|subgrid>.<task>.txt
+    if (conf.has("decomposition files")) {
+      const std::string prefix = conf.getString("decomposition files");
+      auto dump = [&](const IceMesh & m, const std::string & name) {
+        std::ofstream f(prefix + "." + name + "." + std::to_string(comm.rank()) + ".txt");
+        for (const idx_t n : m.ownedNodes()) f << m.globalIndex(n) << "\n";
+      };
+      dump(model.mesh(), "full");
+      if (model.subgrid() != nullptr) dump(model.subgrid()->mesh(), "subgrid");
+    }
     const mist::ModelAuxControl aux(geom, eckit::LocalConfiguration());
     const Budget initialBudget = model.budget();
 
@@ -94,6 +106,9 @@ class IceForecast : public oops::Application {
     const util::DateTime tEnd = t0 + length;
     const eckit::LocalConfiguration out = conf.getSubConfiguration("output");
     const util::Duration freq(out.getString("frequency", length.toString()));
+    // first output after the start (default: one frequency), e.g. to align with a model that
+    // writes on the clock (standalone CICE's dumpfreq = 'h' writes at multiples of n hours)
+    const util::Duration first(out.getString("first", freq.toString()));
     const bool writeInitial = out.getBool("write initial", length.toSeconds() == 0);
     const std::string templ = out.getString(
         "template", icIo.getString("datapath", ".") + "/" + icIo.getString("restart_file"));
@@ -120,7 +135,7 @@ class IceForecast : public oops::Application {
 
     if (writeInitial) write(t0);
     util::DateTime t = t0;
-    util::DateTime nextOut = t0 + freq;
+    util::DateTime nextOut = t0 + first;
     while (t < tEnd) {
       model.step(xx, aux);
       t = xx.validTime();

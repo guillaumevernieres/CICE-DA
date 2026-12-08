@@ -2,8 +2,8 @@
 
 #include <string>
 
-#include "IceState.h"
-#include "Namelist.h"
+#include "state/IceState.h"
+#include "util/Namelist.h"
 
 namespace icemodel {
 
@@ -28,7 +28,7 @@ struct DynamicsConfig {
 };
 
 struct TransportConfig {
-  std::string scheme = "upwind";  // "upwind" or "none"
+  std::string scheme = "upwind";  // "upwind", "mpdata" or "none"
   double maxCourant = 0.9;        // largest outflow fraction of a cell per transport substep
 };
 
@@ -40,6 +40,9 @@ struct IceConfig {
   std::string gridIce = "B";
   bool thermodynamics = true;
   bool ridging = true;
+  /// Skip the Icepack calls of the columns without ice (icemodel_icepack_bridge column_empty):
+  /// the same result with less work
+  bool skipEmptyColumns = true;
   DynamicsConfig dynamics;
   TransportConfig transport;
   // Atmosphere quantities that the CICE history does not provide (see Forcing)

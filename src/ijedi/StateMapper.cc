@@ -1,5 +1,6 @@
 #include "StateMapper.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <map>
 
@@ -33,6 +34,14 @@ std::vector<std::string> StateMapper::variableNames() const {
   return names;
 }
 
+std::vector<std::string> StateMapper::iceFieldNames() const {
+  std::vector<std::string> names;
+  for (const auto & m : maps()) {
+    if (std::find(names.begin(), names.end(), m.ice) == names.end()) names.push_back(m.ice);
+  }
+  return names;
+}
+
 std::vector<std::pair<std::string, int>> StateMapper::ciceTargets(
     const std::string & jediName) const {
   static const std::map<std::string, std::string> cice = {
@@ -56,9 +65,10 @@ std::vector<std::pair<std::string, int>> StateMapper::ciceTargets(
   throw eckit::UserError("StateMapper: " + jediName + " is not a sea-ice State field", Here());
 }
 
-void StateMapper::toIce(const atlas::FieldSet & state, IceState & ice) const {
+void StateMapper::toIce(const atlas::FieldSet & state, IceState & ice, bool partial) const {
   for (const auto & m : maps()) {
     if (!state.has(m.jedi)) {
+      if (partial) continue;
       throw eckit::UserError("StateMapper: the State has no " + m.jedi, Here());
     }
     const auto src = atlas::array::make_view<const double, 2>(state.field(m.jedi));

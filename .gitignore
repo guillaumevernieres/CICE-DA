@@ -4,3 +4,10 @@ __pycache__/
 runs/
 docs/figures/
 *.png
+# local data and links to run directories
+ICs/
+ice-sensitivity
+rt-spinup.2
+# generated (balance/scripts/write_ice_balance_ts.py) and job logs
+balance/emulators/
+*.log

@@ -32,6 +32,23 @@ if(ICEMODEL_IJEDI)
   find_package(mist REQUIRED)
   find_package(FMS 2023.04 COMPONENTS R4 R8 REQUIRED)
   find_package(ijedi REQUIRED)
+  find_package(ioda REQUIRED)
+  find_package(ufo REQUIRED)
+  find_package(saber REQUIRED)
+  # saber's exported targets link "mgbflib", a static library of saber's build tree that is not
+  # exported: point the name at it
+  if(NOT TARGET mgbflib)
+    find_library(MGBF_LIB mgbflib PATHS ${saber_DIR}/src/saber/mgbf/mgbf_lib NO_DEFAULT_PATH)
+    find_library(MGBF_PARENTS_LIB mgbflib_parents PATHS ${saber_DIR}/src/saber/mgbf/mgbf_lib
+                 NO_DEFAULT_PATH)
+    if(MGBF_LIB)
+      add_library(mgbflib STATIC IMPORTED GLOBAL)
+      set_target_properties(mgbflib PROPERTIES IMPORTED_LOCATION ${MGBF_LIB})
+      if(MGBF_PARENTS_LIB)
+        set_target_properties(mgbflib PROPERTIES INTERFACE_LINK_LIBRARIES ${MGBF_PARENTS_LIB})
+      endif()
+    endif()
+  endif()
   # i-JEDI source tree: test grids (test/data/mom6) and the script that generates the test files
   set(IJEDI_SOURCE_DIR "" CACHE PATH "i-JEDI source directory (test data)")
   if(NOT IJEDI_SOURCE_DIR)

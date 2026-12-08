@@ -2,7 +2,7 @@
 
 #include <memory>
 
-#include "IceMesh.h"
+#include "grid/IceMesh.h"
 
 namespace ijedi {
 class Geometry;

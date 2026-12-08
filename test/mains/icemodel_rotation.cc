@@ -1,4 +1,4 @@
-// icemodel_rotation.x config.yaml: upwind transport of an ice blob by a solid-body rotation that
+// icemodel_rotation.x config.yaml: transport (upwind or MPDATA) of an ice blob by a solid-body rotation that
 // crosses the tripole fold perpendicular to it (M3 test).
 //
 // The rotation axis lies in the equatorial plane at the longitude of a tripole pole, so the flow
@@ -27,9 +27,10 @@
 
 #include "CiceRestartWriter.h"
 #include "IceMeshFromGeometry.h"
-#include "IceState.h"
-#include "IcepackColumns.h"
-#include "Upwind.h"
+#include "state/IceState.h"
+#include "column/IcepackColumns.h"
+#include "transport/Mpdata.h"
+#include "transport/Upwind.h"
 
 namespace icemodel {
 
@@ -94,7 +95,7 @@ class Rotation : public oops::Application {
     }
 
     // velocity of the solid-body rotation at the U points, in each U point's grid frame
-    const auto axis = xyz(axisLon, 0.0);
+    const auto axis = xyz(axisLon, rc.getDouble("axis lat", 0.0));
     const double omega = speed / R;
     auto u = atlas::array::make_view<double, 2>(state.field("uvel"));
     auto w = atlas::array::make_view<double, 2>(state.field("vvel"));
@@ -141,7 +142,13 @@ class Rotation : public oops::Application {
     add("sice", dims.nilyr, 1);
     TransportConfig tc;
     tc.maxCourant = rc.getDouble("max courant", 0.9);
-    const Upwind upwind(mesh, dims, tracers, tc, 1.0e-11);
+    const std::string scheme = rc.getString("scheme", "upwind");
+    std::unique_ptr<Transport> transport;
+    if (scheme == "mpdata") {
+      transport = std::make_unique<Mpdata>(mesh, dims, tracers, tc, 1.0e-11);
+    } else {
+      transport = std::make_unique<Upwind>(mesh, dims, tracers, tc, 1.0e-11);
+    }
 
     auto totals = [&]() {
       std::vector<double> t(4, 0.0);
@@ -158,8 +165,49 @@ class Rotation : public oops::Application {
     };
     const std::vector<double> t0 = totals();
     int maxSub = 0;
-    for (int it = 0; it < steps; ++it) maxSub = std::max(maxSub, upwind.step(state, dt));
+    for (int it = 0; it < steps; ++it) maxSub = std::max(maxSub, transport->step(state, dt));
+    state.haloExchange();
     const std::vector<double> t1 = totals();
+
+    // accuracy: the exact solution is the initial blob turned by omega t about the axis
+    // (Rodrigues), compared on the wet cells away from land (where the rotation, which ignores
+    // land, piles the ice up against the coasts)
+    const double theta = -omega * dt * steps;
+    auto rotate = [&](const std::array<double, 3> & r) {
+      const auto kxr = cross(axis, r);
+      const double kr = dot(axis, r);
+      std::array<double, 3> out;
+      for (int d = 0; d < 3; ++d) {
+        out[d] = r[d] * std::cos(theta) + kxr[d] * std::sin(theta)
+               + axis[d] * kr * (1.0 - std::cos(theta));
+      }
+      return out;
+    };
+    double err2 = 0.0, ref2 = 0.0, peak = 0.0, peakExact = 0.0;
+    for (const idx_t n : mesh.ownedNodes()) {
+      if (mesh.tmask(n) < 0.5) continue;
+      const auto r0 = rotate(xyz(mesh.lon(n), mesh.lat(n)));
+      const double d = R * std::acos(std::max(-1.0, std::min(1.0, dot(c, r0))));
+      const double exact = 0.05 + 0.85 * std::exp(-(d / blobRadius) * (d / blobRadius));
+      peak = std::max(peak, a(n, 0));
+      peakExact = std::max(peakExact, exact);
+      bool open = true;
+      for (int dj = -2; dj <= 2 && open; ++dj) {
+        for (int di = -2; di <= 2 && open; ++di) {
+          const int jj = mesh.jIndex(n) + dj;
+          if (jj < 0 || jj >= mesh.grid().nj) continue;
+          const idx_t k = mesh.node(mesh.iIndex(n) + di, jj);
+          if (k >= 0 && mesh.tmask(k) < 0.5) open = false;
+        }
+      }
+      if (!open) continue;
+      err2 += (a(n, 0) - exact) * (a(n, 0) - exact) * mesh.areaT(n);
+      ref2 += (exact - 0.05) * (exact - 0.05) * mesh.areaT(n);
+    }
+    comm.allReduceInPlace(err2, eckit::mpi::sum());
+    comm.allReduceInPlace(ref2, eckit::mpi::sum());
+    comm.allReduceInPlace(peak, eckit::mpi::max());
+    comm.allReduceInPlace(peakExact, eckit::mpi::max());
 
     // positivity, uniform salinity, seam
     double minA = 1.0, maxSdev = 0.0, foldJump = 0.0, interiorJump = 0.0;
@@ -205,11 +253,15 @@ class Rotation : public oops::Application {
       js << "\"min_aicen\": " << minA << ", \"max_salinity_deviation\": " << maxSdev
          << ", \"fold_jump\": " << foldJump << ", \"interior_jump\": " << interiorJump
          << ", \"seam_ratio\": " << (interiorJump > 0.0 ? foldJump / interiorJump : 0.0)
-         << ", \"max_substeps\": " << maxSub << "}" << std::endl;
+         << ", \"max_substeps\": " << maxSub << ", \"peak\": " << peak
+         << ", \"peak_exact\": " << peakExact
+         << ", \"l2_error\": " << std::sqrt(err2 / ref2) << "}" << std::endl;
     }
     oops::Log::info() << "rotation: area " << (t1[0] - t0[0]) / t0[0] << " volume "
                       << (t1[1] - t0[1]) / t0[1] << " min aicen " << minA << " fold jump "
-                      << foldJump << " interior jump " << interiorJump << std::endl;
+                      << foldJump << " interior jump " << interiorJump << " peak " << peak
+                      << " (exact " << peakExact << ") relative L2 error "
+                      << std::sqrt(err2 / ref2) << std::endl;
 
     // final fields into a copy of the template restart
     const std::string out = conf.getString("output");

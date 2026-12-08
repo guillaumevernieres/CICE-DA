@@ -1,0 +1,32 @@
+# Solid-body rotation about the Earth's axis: a blob carried east along 58S, away from land and
+# the tripole (transport accuracy, M7), @NP@ task(s)
+geometry:
+  geometry_type: mom6
+  ocean_hgrid: @DATA@/mom6/ocean_hgrid.nc
+  ocean_topog: @DATA@/mom6/ocean_topog.nc
+  vertical geometry from: @DATA@/mom6/MOM.res.nc
+  has northern fold: true
+  coarsen factor: 1
+  fringe width: 2
+  sea ice categories: 5
+  sea ice layers: 7
+  snow layers: 1
+  MOM_input:
+    NIGLOBAL: 72
+    NJGLOBAL: 35
+    NZ: 25
+    LAYOUT: [@LAYOUT@]
+    MINIMUM_DEPTH: 0.5
+rotation:
+  axis lon: 0.0
+  axis lat: 90.0
+  speed: 10.0
+  dt: 300
+  scheme: @SCHEME@
+  steps: 700
+  blob lon: 0.0
+  blob lat: -58.0
+  blob radius: 6.0e5
+template: @DATA@/ice/cice_restart.nc
+output: @OUT@/@NAME@.nc
+json: @OUT@/@NAME@.json

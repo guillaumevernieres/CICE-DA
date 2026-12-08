@@ -6,7 +6,7 @@
 
 #include "atlas/field.h"
 
-#include "IceState.h"
+#include "state/IceState.h"
 
 namespace oops {
 class Variables;
@@ -32,7 +32,11 @@ class StateMapper {
 
   /// Names of the State variables the model needs
   std::vector<std::string> variableNames() const;
-  void toIce(const atlas::FieldSet & state, IceState & ice) const;
+  /// Names of the IceState fields the State holds
+  std::vector<std::string> iceFieldNames() const;
+  /// With partial, the State fields that are absent leave their slots of `ice` unchanged (an
+  /// increment holding only some of the variables); otherwise a missing field is an error.
+  void toIce(const atlas::FieldSet & state, IceState & ice, bool partial = false) const;
   void fromIce(const IceState & ice, atlas::FieldSet & state) const;
   /// CICE restart variable and category (0-based) of every level of a State field
   std::vector<std::pair<std::string, int>> ciceTargets(const std::string & jediName) const;

@@ -2,7 +2,11 @@
 """Compare two NetCDF files variable by variable.
 
 Usage: compare_restarts.py <a.nc> <b.nc> [--tol T] [--vars v1,v2,...] [--exclude v1,...]
-                           [--json summary.json]
+                           [--where-ice v1,...] [--json summary.json]
+
+--where-ice: these variables are compared only where there is ice (aicen > 0 in a or b; per
+category for a category field), e.g. the forcing kept in the restart and the surface temperature
+of empty categories, which a run on the ice subgrid leaves unchanged outside it.
 
 With --tol 0 (default) every common variable must be bit-identical. Otherwise the largest
 absolute difference, relative to the largest magnitude of the variable, must be <= T.
@@ -25,6 +29,7 @@ def main():
                    help="absolute tolerance instead of the relative one")
     p.add_argument("--vars", default="")
     p.add_argument("--exclude", default="")
+    p.add_argument("--where-ice", default="")
     p.add_argument("--json", default="")
     args = p.parse_args()
 
@@ -34,6 +39,11 @@ def main():
             names = [v for v in args.vars.split(",") if v in names]
         if args.exclude:
             names = [v for v in names if v not in args.exclude.split(",")]
+        where = [v for v in args.where_ice.split(",") if v]
+        ice = icen = None
+        if where:
+            icen = (np.asarray(da["aicen"][:]) > 0) | (np.asarray(db["aicen"][:]) > 0)
+            ice = icen.any(axis=0)
         worst = 0.0
         report = {}
         failed = []
@@ -45,6 +55,10 @@ def main():
                 print(f"{v}: shapes differ {a.shape} {b.shape}")
                 continue
             d = np.abs(a - b)
+            if v in where:
+                # per category for a category field, else where any category has ice
+                m = icen if d.shape == icen.shape else np.broadcast_to(ice, d.shape)
+                d = np.where(m, d, 0.0)
             dmax = float(np.nanmax(d)) if d.size else 0.0
             scale = float(np.nanmax(np.abs(a))) if a.size else 0.0
             rel = dmax / scale if scale > 0 else dmax

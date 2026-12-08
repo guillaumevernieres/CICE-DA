@@ -22,6 +22,8 @@ import sys
 import netCDF4
 import numpy as np
 
+from cice_stats import restart, stats
+
 comroot, cycle, rundir, configs, out = sys.argv[1:6]
 configs = configs.split(",")
 cyc = dt.datetime.strptime(cycle, "%Y%m%d%H")
@@ -39,26 +41,6 @@ def hist(lead):
         g["tmask"] = d["tmask"][:].astype(np.float64)
         g["umask"] = d["umask"][:].astype(np.float64)
     return g
-
-
-def restart(path):
-    with netCDF4.Dataset(path) as d:
-        a = d["aicen"][:].astype(np.float64)
-        ts = d["Tsfcn"][:].astype(np.float64)
-        r = {"aice": a.sum(0), "hi": d["vicen"][:].sum(0), "hs": d["vsnon"][:].sum(0),
-             "uvel": d["uvel"][:].astype(np.float64), "vvel": d["vvel"][:].astype(np.float64),
-             "iceumask": d["iceumask"][:].astype(np.float64)}
-        with np.errstate(invalid="ignore", divide="ignore"):
-            r["Tsfc"] = np.where(r["aice"] > 0, (a * ts).sum(0) / r["aice"], np.nan)
-    return r
-
-
-def stats(m, h, sel):
-    d = m[sel] - h[sel]
-    d = d[np.isfinite(d)]
-    if d.size == 0:
-        return {"n": 0}
-    return {"n": int(d.size), "bias": float(d.mean()), "rms": float(np.sqrt((d * d).mean()))}
 
 
 def edge(m, h, g, region):

@@ -1,0 +1,37 @@
+# Transport TL and adjoint (TL phase 3) on the solid-body rotation across the fold, @NP@ task(s)
+geometry:
+  geometry_type: mom6
+  ocean_hgrid: @DATA@/mom6/ocean_hgrid.nc
+  ocean_topog: @DATA@/mom6/ocean_topog.nc
+  vertical geometry from: @DATA@/mom6/MOM.res.nc
+  has northern fold: true
+  coarsen factor: 1
+  fringe width: 2
+  sea ice categories: 5
+  sea ice layers: 7
+  snow layers: 1
+  MOM_input:
+    NIGLOBAL: 72
+    NJGLOBAL: 35
+    NZ: 25
+    LAYOUT: [@LAYOUT@]
+    MINIMUM_DEPTH: 0.5
+rotation:
+  # axis in the equatorial plane at the longitude of a tripole pole of the test grid (80E):
+  # over the North Pole the flow is perpendicular to the fold, towards 10W
+  axis lon: 80.0
+  speed: 10.0
+  dt: 20000
+  steps: 20
+  max courant: 0.5
+  fd epsilon: 1.0e-4
+  blob lon: 170.0
+  blob lat: 72.0
+  blob radius: 1.2e6
+# displacement W(x, d) of the initial state by d = the rotation's velocity x displacement time
+# (up to about 6e5 m, a cell of the test grid), and its TL/AD with respect to x and d
+displacement:
+  displacement time: 60000
+  increment scale: 1.0e4
+  fd epsilon: 1.0e-4
+json: @OUT@/@NAME@.json

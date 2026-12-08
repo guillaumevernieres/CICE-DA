@@ -9,7 +9,7 @@
 #include "ijedi/Geometry/Geometry.h"
 #include "ijedi/Geometry/mom6/GeometryMOM6.h"
 
-#include "IcepackColumns.h"
+#include "column/IcepackColumns.h"
 
 namespace icemodel {
 
@@ -37,7 +37,8 @@ std::unique_ptr<IceMesh> iceMeshFromGeometry(const ijedi::Geometry & geom) {
   grid.fold = mom6.hasFold();
   const double omega = 7.292e-5;  // Earth rotation rate (CICE ice_constants)
   return std::make_unique<IceMesh>(fs, grid, column("areaT"), column("dxT"), column("dyT"),
-                                   column("mask2d"), omega);
+                                   column("mask2d"), omega, 6371229.0,
+                                   &mom6.activeFlatIndex());
 }
 
 }  // namespace icemodel

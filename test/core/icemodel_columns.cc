@@ -25,14 +25,14 @@
 #include "atlas/mesh/MeshBuilder.h"
 #include "eckit/mpi/Comm.h"
 
-#include "Calendar.h"
-#include "Forcing.h"
+#include "util/Calendar.h"
+#include "forcing/Forcing.h"
 #include "IceConfig.h"
-#include "IceMesh.h"
-#include "IceState.h"
+#include "grid/IceMesh.h"
+#include "state/IceState.h"
 #include "IceStepper.h"
-#include "IcepackColumns.h"
-#include "Namelist.h"
+#include "column/IcepackColumns.h"
+#include "util/Namelist.h"
 
 using namespace icemodel;
 

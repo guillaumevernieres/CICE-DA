@@ -5,7 +5,7 @@
 
 #include "eckit/config/LocalConfiguration.h"
 
-#include "IceState.h"
+#include "state/IceState.h"
 
 namespace ijedi {
 class Geometry;

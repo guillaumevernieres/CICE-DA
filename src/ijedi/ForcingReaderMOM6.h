@@ -6,7 +6,7 @@
 
 #include "eckit/config/LocalConfiguration.h"
 
-#include "Forcing.h"
+#include "forcing/Forcing.h"
 
 namespace ijedi {
 class Geometry;

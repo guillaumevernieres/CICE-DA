@@ -3,8 +3,8 @@
 #include <iostream>
 #include <string>
 
-#include "Calendar.h"
-#include "Namelist.h"
+#include "util/Calendar.h"
+#include "util/Namelist.h"
 
 namespace {
 int failures = 0;

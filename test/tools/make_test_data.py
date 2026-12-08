@@ -186,9 +186,9 @@ def write_forcing(outdir, wet, lat, lon, aice):
     nj, ni = wet.shape
     fill = np.float32(1.0e30)
     arctic = lat > 0.0
-    for h in range(0, 15, 3):
-        sec = h * 3600
-        name = os.path.join(outdir, f"hist.2021-01-01-{sec:05d}.nc")
+    for h in range(0, 31, 3):  # 0 to 30 h: 24-h windows (4D-Var) and their spin-up margin
+        sec = (h % 24) * 3600
+        name = os.path.join(outdir, f"hist.2021-01-{1 + h // 24:02d}-{sec:05d}.nc")
         phase = 2 * np.pi * h / 24.0
         with netCDF4.Dataset(name, "w", format="NETCDF4") as ds:
             ds.createDimension("time", None)

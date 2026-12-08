@@ -22,6 +22,7 @@ rotation:
   axis lon: 80.0
   speed: 10.0
   dt: 300
+  scheme: @SCHEME@
   steps: 1100
   blob lon: 170.0
   blob lat: 72.0
