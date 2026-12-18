@@ -18,7 +18,7 @@ namespace icemodel {
 /// Level l of a field is written to variable target[l].first, at category target[l].second of
 /// its (ncat, nj, ni) layout, or to its (nj, ni) layout when the category is -1. Each task reads
 /// its MOM6 block of the variables, overwrites the points held by the JEDI nodes (the geometry's
-/// gatherFromJedi exchange plan), and the tasks write their blocks in turn. Points without a
+/// gatherFromJedi exchange plan), and task 0 writes every task's block in one open of the file. Points without a
 /// node keep their values.
 ///
 /// This replaces the cice io's write (IoCICE::write), which fails in the i-JEDI build used here

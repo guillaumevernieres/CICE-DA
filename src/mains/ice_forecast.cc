@@ -118,18 +118,8 @@ class IceForecast : public oops::Application {
       const Time tt = parseIso(t.toString());
       const std::string file = formatTime(io.getString("restart_file"), tt);
       const std::string path = io.getString("datapath", ".") + "/" + file;
-      if (comm.rank() == 0) {
-        std::filesystem::create_directories(io.getString("datapath", "."));
-        std::filesystem::copy_file(templ, path,
-                                   std::filesystem::copy_options::overwrite_existing);
-      }
-      comm.barrier();  // the restart is staged before every task updates it
       io.set("restart_file", file);
-      // the State fields (IoCICE::write fails in this i-JEDI build: own block writer)
-      CiceRestartWriter writer(geom, path);
-      for (const auto & f : xx.fieldSet()) writer.add(f, mapper.ciceTargets(f.name()));
-      writer.write();
-      model.writeRestart(io);
+      model.writeFullRestart(xx, io, templ, true);
       oops::Log::info() << "Wrote " << path << " at " << t << std::endl;
     };
 

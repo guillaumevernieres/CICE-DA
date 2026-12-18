@@ -35,6 +35,9 @@ in <outdir>:
                 SeaIceAreaFraction_A). Outputs: the analysis at the window start
                 (analysis.nc), the
                 obs-space departures (out/*.nc).
+  --output-restart path: the CICE restart at the window end, written by every run of the model
+                (model["output restart"]); the last is the final evaluation's, the forecast from
+                the analysis: the next cycle's background
   obs/          with --synthetic: sea-ice concentration obs drawn from the background (IODA)
 
 Obs: --obs name=path (assimilated) or --obs name=path:passive (monitored only).
@@ -103,6 +106,12 @@ p.add_argument("--displacement", type=float, metavar="SIGMA_KM",
 p.add_argument("--repair-first-guess", action="store_true",
                help="also repair the outer-loop first guess (the State the increment is added to), "
                     "so outer loops 2+ and Jb use the state the model starts from")
+p.add_argument("--no-jb-evaluation", action="store_true",
+               help="skip oops' nonlinear Jb (cost function \"jb evaluation: false\"): it needs B^-1, "
+               "10 GMRESR iterations of B per evaluation that do not converge with the balance "
+               "and only print a diagnostic; the minimisation does not use it")
+p.add_argument("--output-restart", help="the CICE restart at the window end (the forecast from the "
+               "analysis by the final evaluation): model[\"output restart\"]")
 p.add_argument("--balance", action="store_true",
                help="the physical balance of balance/ (ice-only TorchBalance blocks, exported into "
                "<outdir>/emulators; needs a Python with torch, and ice_var.x run with the Torch "
@@ -155,6 +164,11 @@ if a.displacement is not None:
     shutil.copy(bkg, os.path.join(out, "analysis_displaced.nc"))
     model["displacement"] = {"enabled": True, "output": {
         "datapath": out, "restart_file": "analysis_displaced.nc"}}
+
+if a.output_restart:
+    orst = os.path.abspath(a.output_restart)
+    model["output restart"] = {"datapath": os.path.dirname(orst),
+                               "restart_file": os.path.basename(orst), "date": iso(t1)}
 
 cat = lambda q, k: f"sea_ice_category{k}_{q}"
 snow = lambda q, k: f"sea_ice_snow_category{k}_{q}"
@@ -370,6 +384,7 @@ tan = t0 + dt.timedelta(hours=hours / 2) if fgat else t0  # analysis time
 var = {
     "cost function": {
         "cost type": a.cost_type,
+        **({"jb evaluation": False} if a.no_jb_evaluation else {}),
         "time window": {"begin": iso(t0), "length": a.window},
         "geometry": geom,
         "model": dict(model, name="IceModel"),

@@ -135,6 +135,12 @@ class IceModelParameters : public oops::Parameters {
       "restart variables", "CiceDynRestart variables (all by default)", this};
   oops::Parameter<DisplacementParameters> displacement{"displacement", "displacement analysis",
                                                        DisplacementParameters(), this};
+  /// CICE restart {datapath, restart_file[, template][, date]} written at finalize(): the State
+  /// fields and the model's own variables at the end of the run (e.g. in a var, the forecast
+  /// from the analysis across the window by the final evaluation, the last run to write: the
+  /// next cycle's background). The template (default: the restart) is copied at the first write
+  /// of the process; with date (ISO), only the runs that end then write.
+  oops::OptionalParameter<eckit::LocalConfiguration> outputRestart{"output restart", this};
 };
 
 }  // namespace icemodel

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <map>
 
 #include "atlas/array.h"
@@ -440,7 +441,24 @@ void IceModel::checkSubgrid(const std::string & when) const {
   }
 }
 
-void IceModel::finalize(ijedi::State &) const {
+void IceModel::finalize(ijedi::State & xx) const {
+  if (params_.outputRestart.value() != boost::none) {
+    const eckit::LocalConfiguration & io = *params_.outputRestart.value();
+    if (!io.has("date") || util::DateTime(io.getString("date")) == xx.validTime()) {
+      std::string templ = io.getString("template", "");
+      if (templ.empty()) {
+        ASSERT_MSG(params_.restart.value() != boost::none,
+                   "IceModel output restart: no template and no restart");
+        const eckit::LocalConfiguration & r = *params_.restart.value();
+        templ = r.getString("datapath", ".") + "/" + r.getString("restart_file");
+      }
+      writeFullRestart(xx, io, templ, !outputStaged_);
+      outputStaged_ = true;
+      oops::Log::info() << "IceModel restart at " << xx.validTime() << " written to "
+                        << io.getString("datapath", ".") << "/" << io.getString("restart_file")
+                        << std::endl;
+    }
+  }
   // wall time of the phases of the model steps (nested phases are included in their parent)
   oops::Log::info() << "IceModel timing (" << mesh_->comm().size() << " tasks):\n"
                     << timers().report(mesh_->comm()) << std::endl;
@@ -451,6 +469,26 @@ void IceModel::writeRestart(const eckit::LocalConfiguration & io) const {
   if (params_.restartVariables.value() != boost::none) vars = *params_.restartVariables.value();
   if (subgrid_) subgrid_->toFull().execute(iceSub_->fields(), ice_->fields());
   CiceDynRestart(geom_, io, vars).write(*ice_);
+}
+
+void IceModel::writeFullRestart(const ijedi::State & xx, const eckit::LocalConfiguration & io,
+                                const std::string & templ, bool copyTemplate) const {
+  const std::string dir = io.getString("datapath", ".");
+  const std::string path = dir + "/" + io.getString("restart_file");
+  const eckit::mpi::Comm & comm = mesh_->comm();
+  if (copyTemplate && comm.rank() == 0) {
+    std::filesystem::create_directories(dir);
+    std::filesystem::copy_file(templ, path, std::filesystem::copy_options::overwrite_existing);
+  }
+  comm.barrier();  // the restart is staged before every task updates it
+  // the State fields (IoCICE::write fails in this i-JEDI build: own block writer), then the
+  // model's variables outside the State
+  CiceRestartWriter writer(geom_, path);
+  for (const std::string & name : mapper_->variableNames()) {
+    if (xx.fieldSet().has(name)) writer.add(xx.fieldSet().field(name), mapper_->ciceTargets(name));
+  }
+  writer.write();
+  writeRestart(io);
 }
 
 Budget IceModel::budget() const { return stepper_->budget(work()); }

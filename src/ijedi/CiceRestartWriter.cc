@@ -2,6 +2,7 @@
 
 #include <netcdf.h>
 
+#include <algorithm>
 #include <map>
 #include <vector>
 
@@ -99,26 +100,52 @@ void CiceRestartWriter::write() const {
     nc(nc_close(ncid), "close " + path_);
   }
 
-  // 3. the tasks write their blocks one after the other (serial NetCDF: classic, 64-bit offset
-  // and NetCDF-4 restarts alike)
+  // 3. task 0 writes every task's blocks, in one open of the file (serial NetCDF: classic,
+  // 64-bit offset and NetCDF-4 restarts alike; one open per task costs minutes on a 2-GB
+  // restart with ~200 tasks), once every task has closed the file it read (HDF5 file locking
+  // refuses to open a file for writing that another process has open)
   const eckit::mpi::Comm & comm = geom_.getComm();
-  for (size_t r = 0; r < comm.size(); ++r) {
-    if (r == comm.rank() && bsize > 0) {
-      int ncid;
-      nc(nc_open(path_.c_str(), NC_WRITE, &ncid), "open for writing " + path_);
-      for (size_t k = 0; k < targets.size(); ++k) {
-        int varid;
-        nc(nc_inq_varid(ncid, targets[k].first.c_str(), &varid), targets[k].first);
+  comm.barrier();
+  const int tagBlock = 9101, tagData = 9102;
+  const size_t nt = targets.size();
+  if (comm.rank() == 0) {
+    int ncid;
+    nc(nc_open(path_.c_str(), NC_WRITE, &ncid), "open for writing " + path_);
+    std::vector<int> varids(nt);
+    for (size_t k = 0; k < nt; ++k) {
+      nc(nc_inq_varid(ncid, targets[k].first.c_str(), &varids[k]), targets[k].first);
+    }
+    std::vector<double> data;
+    for (size_t r = 0; r < comm.size(); ++r) {
+      int b[4] = {block.i0, block.j0, block.ni, block.nj};
+      if (r > 0) comm.receive(b, 4, static_cast<int>(r), tagBlock);
+      const size_t n = static_cast<size_t>(b[2]) * b[3];
+      if (n == 0) continue;
+      if (r > 0) {
+        data.resize(nt * n);
+        comm.receive(data.data(), nt * n, static_cast<int>(r), tagData);
+      }
+      for (size_t k = 0; k < nt; ++k) {
         std::vector<size_t> start, count;
-        blockSlab(ncid, varid, targets[k].first, targets[k].second, block.i0, block.j0,
-                  block.ni, block.nj, start, count);
-        nc(nc_put_vara_double(ncid, varid, start.data(), count.data(), buffers[k].data()),
+        blockSlab(ncid, varids[k], targets[k].first, targets[k].second, b[0], b[1], b[2], b[3],
+                  start, count);
+        const double * src = r == 0 ? buffers[k].data() : data.data() + k * n;
+        nc(nc_put_vara_double(ncid, varids[k], start.data(), count.data(), src),
            "write " + targets[k].first);
       }
-      nc(nc_close(ncid), "close " + path_);
     }
-    comm.barrier();
+    nc(nc_close(ncid), "close " + path_);
+  } else {
+    const int b[4] = {block.i0, block.j0, block.ni, block.nj};
+    comm.send(b, 4, 0, tagBlock);
+    if (bsize > 0) {
+      std::vector<double> data(nt * bsize);
+      for (size_t k = 0; k < nt; ++k) std::copy(buffers[k].begin(), buffers[k].end(),
+                                                data.begin() + k * bsize);
+      comm.send(data.data(), nt * bsize, 0, tagData);
+    }
   }
+  comm.barrier();  // the file is complete when write() returns
 }
 
 }  // namespace icemodel

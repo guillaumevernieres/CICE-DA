@@ -67,6 +67,10 @@ class IceModel : public util::Printable {
   /// Update the CICE restart {datapath, restart_file} (already holding the State, e.g. written
   /// by the cice io) with the model's own variables
   void writeRestart(const eckit::LocalConfiguration & io) const;
+  /// Write the full CICE restart {datapath, restart_file} of the State xx: copy the template
+  /// there first if copyTemplate (rank 0), then the State fields and the model's own variables
+  void writeFullRestart(const ijedi::State & xx, const eckit::LocalConfiguration & io,
+                        const std::string & templ, bool copyTemplate) const;
   /// Global budgets of the current state
   Budget budget() const;
   /// The state on the full grid (the model fields outside the State are those of the last
@@ -144,6 +148,8 @@ class IceModel : public util::Printable {
   mutable bool firstStep_ = false;
   /// Whether this model registered ijedi::State's post-increment hook (cleared at destruction)
   bool hookSet_ = false;
+  /// Whether `output restart` has been staged (its template copied) by this process
+  mutable bool outputStaged_ = false;
 };
 
 }  // namespace icemodel
